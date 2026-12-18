@@ -7,18 +7,17 @@ import secrets
 import subprocess
 import time
 from datetime import date
-from getpass import getpass
 from ipaddress import IPv4Address, IPv4Network
 from pathlib import Path
 from threading import Lock, Thread
 
-import telebot
 from telebot.types import ReplyKeyboardMarkup
 import uvicorn
 from fastapi import FastAPI, Header, HTTPException
 
 import health
 import storage
+from setup_bot import setup
 
 app = FastAPI(openapi_url=None)
 lock = Lock()
@@ -172,8 +171,11 @@ def find_host():
 
 def main():
     """Запускает бота в отдельном потоке и API на локальном порту."""
-    token = os.getenv("BOT_TOKEN") or getpass("Токен бота: ")
-    bot = telebot.TeleBot(token, threaded=False)
+    try:
+        bot = setup()
+    except (EOFError, KeyboardInterrupt):
+        print("\nНастройка отменена.")
+        return
     menu = ReplyKeyboardMarkup(resize_keyboard=True, row_width=3)
     menu.add(*BUTTONS)
 
