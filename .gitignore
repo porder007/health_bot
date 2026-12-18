@@ -1,0 +1,14 @@
+data/
+.env
+.venv/
+__pycache__/
+.pytest_cache/
+*.tmp
+*.json
+
+.env.*
+!.env.example
+*.dump
+*.log
+!foods.json
+!buttons.json
