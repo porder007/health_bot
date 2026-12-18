@@ -4,9 +4,11 @@ import json
 import os
 import re
 import secrets
+import subprocess
 import time
 from datetime import date
 from getpass import getpass
+from ipaddress import IPv4Address, IPv4Network
 from pathlib import Path
 from threading import Lock, Thread
 
@@ -117,6 +119,57 @@ def answer(uid, text, photo=""):
     return [(result, "")]
 
 
+def find_host():
+    """Выбирает локальный адрес Windows для приёма данных с iPhone.
+
+    :return: Адрес из BOT_HOST, адрес сети или 127.0.0.1 для работы без LAN.
+    """
+    override = os.getenv("BOT_HOST", "").strip()
+    if override:
+        print("Используется BOT_HOST:", override)
+        return override
+    if os.name != "nt":
+        return "127.0.0.1"
+    command = """
+    $ErrorActionPreference = 'Stop'
+    $cards = Get-NetAdapter -Physical | Where-Object Status -eq 'Up'
+    foreach ($card in $cards) {
+        $net = Get-NetIPConfiguration -InterfaceIndex $card.ifIndex `
+            -ErrorAction SilentlyContinue
+        $rank = if ($net.IPv4DefaultGateway) { 0 } else { 2 }
+        if ($card.ifType -ne 71) { $rank += 1 }
+        foreach ($ip in $net.IPv4Address) {
+            if ($ip.AddressState -eq 'Preferred' -and -not $ip.SkipAsSource) {
+                "$rank $($ip.IPAddress)"
+            }
+        }
+    }
+    """
+    powershell = (Path(os.environ.get("SystemRoot", "C:/Windows"))
+                  / "System32/WindowsPowerShell/v1.0/powershell.exe")
+    try:
+        result = subprocess.run(
+            [str(powershell), "-NoProfile", "-NonInteractive",
+             "-Command", command],
+            capture_output=True, check=True, timeout=15,
+        )
+    except (OSError, subprocess.SubprocessError):
+        print("Не удалось получить список сетей Windows.")
+        return "127.0.0.1"
+    networks = [IPv4Network(block) for block in
+                ("192.168.0.0/16", "10.0.0.0/8", "172.16.0.0/12")]
+    candidates = []
+    for line in result.stdout.decode("ascii", errors="ignore").splitlines():
+        try:
+            rank, address = line.split()
+            ip = IPv4Address(address)
+            if any(ip in network for network in networks):
+                candidates.append((int(rank), address))
+        except ValueError:
+            continue
+    return min(candidates)[1] if candidates else "127.0.0.1"
+
+
 def main():
     """Запускает бота в отдельном потоке и API на локальном порту."""
     token = os.getenv("BOT_TOKEN") or getpass("Токен бота: ")
@@ -147,7 +200,14 @@ def main():
                 bot.send_message(uid, line, reply_markup=menu)
 
     Thread(target=bot.infinity_polling, daemon=True).start()
-    host = os.getenv("BOT_HOST", "192.168.1.153")
+    host = find_host()
+    if host == "127.0.0.1":
+        print("Только Telegram. Передача с iPhone недоступна.")
+        print("Проверьте Wi-Fi и перезапустите бота или задайте BOT_HOST.")
+    elif host == "0.0.0.0":
+        print("Для iPhone используйте локальный IP вместо 0.0.0.0.")
+    else:
+        print(f"URL для iPhone: http://{host}:8000/api/health/sync")
     uvicorn.run(app, host=host, port=8000, access_log=False)
 
 
